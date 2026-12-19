@@ -1,57 +1,10 @@
 import type { Db } from '../../../../drizzle/db';
 import { createRequestIntake } from '../lifecycle';
-import { applyTransition } from '../lifecycle';
 import {
   createRequestJobSyncReads,
   createRequestReads,
 } from '../queries';
 import { makeFakeDrizzle } from '../../../test-support/fake-drizzle';
-
-const pendingRow = {
-  id: 1,
-  title: 'Dune',
-  tmdb_id: 1,
-  season_number: null,
-  poster_path: null,
-  overview: null,
-  release_date: null,
-  genre_ids: [],
-  requested_by: 'alice',
-  requested_at: new Date('2026-01-01T00:00:00Z'),
-  status: 'pending',
-  media_type: 'movie',
-  torrent_hash: null,
-  torrent_problem: null,
-  resolved_at: null,
-  suggestion_hash: null,
-  suggestion_score: null,
-  suggestion_computed_at: null,
-};
-
-describe('applyTransition coverage edges', () => {
-  it('reports a row that disappears between read and write as not found', async () => {
-    const client = {
-      select: () => ({
-        from: () => ({
-          where: () => ({
-            limit: async () => [pendingRow],
-          }),
-        }),
-      }),
-      update: () => ({
-        set: () => ({
-          where: () => ({
-            returning: async () => [],
-          }),
-        }),
-      }),
-    } as unknown as Parameters<typeof applyTransition>[0];
-
-    await expect(
-      applyTransition(client, 1, 'fulfilled', () => new Date('2026-01-02T00:00:00Z')),
-    ).resolves.toEqual({ ok: false, skipped: 'not_found' });
-  });
-});
 
 describe('createRequestIntake coverage edges', () => {
   const emptyReads = {

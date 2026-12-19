@@ -55,7 +55,7 @@ export class InvalidTransitionError extends Error {
   }
 }
 
-export interface TransitionSideEffects {
+interface TransitionSideEffects {
   status: RequestStatus;
   torrent_problem: string | null;
   resolved_at?: Date;
@@ -88,7 +88,7 @@ export const resolveSideEffects = (to: RequestStatus, now: () => Date): Transiti
  * so one write path serves both the named verbs (which write on the root
  * client) and the batch verbs (which write inside a transaction).
  */
-export type TransitionClient = Pick<Db, 'select' | 'update'>;
+type TransitionClient = Pick<Db, 'select' | 'update'>;
 
 /**
  * Extra columns a transition may write alongside the FSM-resolved side
@@ -96,7 +96,7 @@ export type TransitionClient = Pick<Db, 'select' | 'update'>;
  * needs; the spread keeps the write atomic with the side effects in a single
  * `update`.
  */
-export interface TransitionExtras {
+interface TransitionExtras {
   torrent_hash?: string;
 }
 
@@ -104,7 +104,7 @@ export interface TransitionExtras {
  * Why a target Request was left alone. `invalid_transition` carries the status
  * the row is actually in, so the caller can describe it without re-reading.
  */
-export type TransitionOutcome =
+type TransitionOutcome =
   | { ok: true; request: Request }
   | { ok: false; skipped: 'not_found' }
   | { ok: false; skipped: 'invalid_transition'; from: RequestStatus };
@@ -147,7 +147,7 @@ function transitionValues(
  * Deletion via `cancelRequest` (ADR-0006 cancel=delete) is intentionally
  * outside this write path because it is not a status transition.
  */
-export async function applyTransition(
+async function applyTransition(
   client: TransitionClient,
   reqId: number,
   target: RequestStatus,
@@ -171,13 +171,24 @@ export async function applyTransition(
   const [row] = await client
     .update(requests)
     .set(transitionValues(resolveSideEffects(target, now), extras))
-    .where(eq(requests.id, reqId))
+    .where(and(eq(requests.id, reqId), eq(requests.status, from)))
     .returning(requestColumns);
 
-  // The row can disappear between the read and the write (a concurrent cancel).
-  // Report it the same way as a missing read so the batch verbs keep counting.
+  // The row may have been deleted or transitioned after our observation.
   if (!row) {
-    return { ok: false, skipped: 'not_found' };
+    const [current] = await client
+      .select(requestColumns)
+      .from(requests)
+      .where(eq(requests.id, reqId))
+      .limit(1);
+    if (!current) {
+      return { ok: false, skipped: 'not_found' };
+    }
+    return {
+      ok: false,
+      skipped: 'invalid_transition',
+      from: current.status as RequestStatus,
+    };
   }
 
   return { ok: true, request: toRequestModel(row) };

@@ -1,5 +1,10 @@
+import type { Db } from '../../../../drizzle/db';
 import { makeInMemoryDrizzle } from '../../../test-support/fake-drizzle';
-import { applyTransition, TransitionClient } from '../lifecycle';
+import {
+  createRequestJobSyncWrites,
+  createRequestLifecycle,
+  InvalidTransitionError,
+} from '../lifecycle';
 
 const NOW = new Date('2026-06-15T12:00:00Z');
 const fixedNow = () => NOW;
@@ -47,34 +52,43 @@ const makeRow = (status: string): Row => ({
   suggestion_computed_at: new Date('2026-01-02T00:00:00Z'),
 });
 
-/**
- * The smallest store the write path needs: the in-memory Drizzle fake, which
- * records the statements `applyTransition` runs so a test can assert both the
- * row it left behind and whether any write happened at all.
- */
 function clientFor(row: Row | null) {
   const fake = makeInMemoryDrizzle({ requests: row ? [row] : [] });
-  return {
-    store: fake.store,
-    client: fake.db as unknown as TransitionClient,
-  };
+  return { ...fake, db: fake.db as Db };
 }
 
-/** The update statements recorded so far. */
+function clientThatRaces(
+  row: Row,
+  beforeUpdate: () => void,
+) {
+  const fake = clientFor(row);
+  const db = {
+    ...fake.db,
+    update: (table: Parameters<Db['update']>[0]) => ({
+      set: (values: Parameters<ReturnType<Db['update']>['set']>[0]) => ({
+        where: (predicate: Parameters<ReturnType<ReturnType<Db['update']>['set']>['where']>[0]) => {
+          beforeUpdate();
+          return fake.db.update(table).set(values).where(predicate);
+        },
+      }),
+    }),
+  } as unknown as Db;
+  return { ...fake, db };
+}
+
 const updates = (store: ReturnType<typeof clientFor>['store']) =>
   store.writes.filter((write) => write.op === 'update');
 
 describe('request-lifecycle/transitions', () => {
-  it('applies the resolved side effects and returns the projected request', async () => {
-    const { store, client } = clientFor(makeRow('downloading'));
+  it('applies fulfillment side effects through the named verb', async () => {
+    const { store, db } = clientFor(makeRow('downloading'));
+    const lifecycle = createRequestLifecycle({ db, now: fixedNow });
 
-    const outcome = await applyTransition(client, 1, 'fulfilled', fixedNow);
+    const request = await lifecycle.fulfillRequest(1);
 
-    expect(outcome).toMatchObject({ ok: true });
-    if (!outcome.ok) return;
-    expect(outcome.request.id).toBe(1);
-    expect(outcome.request.status).toBe('fulfilled');
-    expect(outcome.request.torrent_problem).toBeUndefined();
+    expect(request.id).toBe(1);
+    expect(request.status).toBe('fulfilled');
+    expect(request.torrent_problem).toBeUndefined();
     expect(store.requests[0].resolved_at).toBe(NOW);
     expect(store.requests[0].torrent_problem).toBeNull();
     expect(store.requests[0].suggestion_hash).toBeNull();
@@ -82,46 +96,106 @@ describe('request-lifecycle/transitions', () => {
     expect(store.requests[0].suggestion_computed_at).toBeNull();
   });
 
-  it('writes extras alongside the side effects', async () => {
-    const { store, client } = clientFor(makeRow('pending'));
+  it('clears stale problem and suggestion data through a named transition', async () => {
+    const { store, db } = clientFor(makeRow('pending'));
+    const lifecycle = createRequestLifecycle({ db, now: fixedNow });
 
-    const outcome = await applyTransition(client, 1, 'downloading', fixedNow, { torrent_hash: 'h1' });
+    await lifecycle.downloadRequest(1);
 
-    expect(outcome.ok).toBe(true);
+    expect(store.requests[0].status).toBe('downloading');
+    expect(store.requests[0].resolved_at).toBeNull();
+    expect(store.requests[0].torrent_problem).toBeNull();
+    expect(store.requests[0].suggestion_hash).toBeNull();
+    expect(store.requests[0].suggestion_score).toBeNull();
+    expect(store.requests[0].suggestion_computed_at).toBeNull();
+  });
+
+  it('writes torrent_hash atomically through linkTorrent', async () => {
+    const { store, db } = clientFor(makeRow('pending'));
+    const lifecycle = createRequestLifecycle({ db, now: fixedNow });
+
+    await lifecycle.linkTorrent(1, 'h1');
+
     expect(store.requests[0].torrent_hash).toBe('h1');
     expect(store.requests[0].status).toBe('downloading');
     expect(store.requests[0].resolved_at).toBeNull();
-    expect(store.requests[0].suggestion_hash).toBeNull();
+    expect(store.transactions).toBe(1);
   });
 
-  it('reports a missing request without writing', async () => {
-    const { store, client } = clientFor(null);
+  it('throws for a missing request without writing', async () => {
+    const { store, db } = clientFor(null);
+    const lifecycle = createRequestLifecycle({ db, now: fixedNow });
 
-    const outcome = await applyTransition(client, 999, 'fulfilled', fixedNow);
+    await expect(lifecycle.fulfillRequest(999)).rejects.toThrow('Request not found');
 
-    expect(outcome).toEqual({ ok: false, skipped: 'not_found' });
     expect(updates(store)).toHaveLength(0);
     expect(store.requests).toHaveLength(0);
   });
 
-  it('reports a disallowed transition with the status it is actually in', async () => {
-    const { store, client } = clientFor(makeRow('fulfilled'));
+  it('throws InvalidTransitionError carrying the current status without writing', async () => {
+    const { store, db } = clientFor(makeRow('fulfilled'));
+    const lifecycle = createRequestLifecycle({ db, now: fixedNow });
 
-    const outcome = await applyTransition(client, 1, 'downloading', fixedNow);
+    await expect(lifecycle.downloadRequest(1)).rejects.toMatchObject({
+      name: 'InvalidTransitionError',
+      message: 'Cannot transition from fulfilled to downloading',
+    });
 
-    expect(outcome).toEqual({ ok: false, skipped: 'invalid_transition', from: 'fulfilled' });
     expect(updates(store)).toHaveLength(0);
     expect(store.requests[0].status).toBe('fulfilled');
   });
 
-  it('serves whichever client it is handed, because one write path runs either', async () => {
-    const tx = clientFor(makeRow('pending'));
+  it('re-reads after a concurrent status change and rejects the stale transition', async () => {
+    const raced = clientThatRaces(makeRow('pending'), () => {
+      raced.store.requests[0].status = 'fulfilled';
+    });
+    const lifecycle = createRequestLifecycle({ db: raced.db, now: fixedNow });
+
+    await expect(lifecycle.downloadRequest(1)).rejects.toBeInstanceOf(InvalidTransitionError);
+
+    expect(updates(raced.store)).toHaveLength(1);
+    expect(updates(raced.store)[0].rows).toBe(0);
+    expect(raced.store.requests[0].status).toBe('fulfilled');
+  });
+
+  it('re-reads after a concurrent deletion and reports not found', async () => {
+    const raced = clientThatRaces(makeRow('pending'), () => {
+      raced.store.requests.splice(0, 1);
+    });
+    const lifecycle = createRequestLifecycle({ db: raced.db, now: fixedNow });
+
+    await expect(lifecycle.downloadRequest(1)).rejects.toThrow('Request not found');
+
+    expect(updates(raced.store)).toHaveLength(1);
+    expect(updates(raced.store)[0].rows).toBe(0);
+    expect(raced.store.requests).toHaveLength(0);
+  });
+
+  it('uses the root client for named verbs and the transaction client for batch verbs', async () => {
     const root = clientFor(makeRow('pending'));
+    const rootLifecycle = createRequestLifecycle({ db: root.db, now: fixedNow });
+    await rootLifecycle.downloadRequest(1);
 
-    const fromTx = await applyTransition(tx.client, 1, 'downloading', fixedNow);
-    const fromRoot = await applyTransition(root.client, 1, 'downloading', fixedNow);
+    const batch = clientFor(makeRow('pending'));
+    const sync = createRequestJobSyncWrites({ db: batch.db, now: fixedNow });
+    const linked = await sync.autoLinkBatch([{ requestId: 1, torrentHash: 'h2' }]);
 
-    expect(fromTx).toMatchObject({ ok: true });
-    expect(fromRoot).toMatchObject({ ok: true });
+    expect(root.store.transactions).toBe(0);
+    expect(batch.store.transactions).toBe(1);
+    expect(batch.store.requests[0].torrent_hash).toBe('h2');
+    expect(linked).toEqual([1]);
+  });
+
+  it('counts stale sync transitions as skips without writing', async () => {
+    const { store, db } = clientFor(makeRow('fulfilled'));
+    const sync = createRequestJobSyncWrites({ db, now: fixedNow });
+
+    const result = await sync.applySyncDecisions([
+      { requestId: 1, outcome: 'fulfilled' },
+      { requestId: 999, outcome: 'fulfilled' },
+    ]);
+
+    expect(result).toEqual({ applied: [], skipped: 2 });
+    expect(updates(store)).toHaveLength(0);
   });
 });
