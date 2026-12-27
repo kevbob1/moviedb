@@ -1,4 +1,5 @@
-import { requestService, type RequestSummaryPort } from '@/lib/request-lifecycle';
+import type { RequestJobSync } from '@/lib/request-lifecycle';
+import { requestService } from '@/lib/request-lifecycle/service';
 import { sendDailySummary } from '@/lib/notifications';
 import type { NotificationRequest } from '@/lib/notifications';
 import { headers } from 'next/headers';
@@ -10,7 +11,9 @@ import { requireCronAuth } from '@/lib/cron-auth';
 export const dynamic = 'force-dynamic';
 
 /** One row of the summary read, as consumed by the notification payload. */
-type SummaryRequest = Awaited<ReturnType<RequestSummaryPort['activeRequestsForSummary']>>[number];
+type SummaryRequest = Awaited<
+  ReturnType<Pick<RequestJobSync, 'activeRequestsForSummary'>['activeRequestsForSummary']>
+>[number];
 
 function toNotificationRequests(requests: SummaryRequest[]): NotificationRequest[] {
   return requests.map((r) => ({
@@ -31,7 +34,7 @@ function toNotificationRequests(requests: SummaryRequest[]): NotificationRequest
  * implements `activeRequestsForSummary` alone.
  */
 export function createDailySummaryHandler(
-  summary: RequestSummaryPort = requestService,
+  summary: Pick<RequestJobSync, 'activeRequestsForSummary'> = requestService,
 ) {
   return async function handler() {
     const unauthorized = requireCronAuth(await headers());

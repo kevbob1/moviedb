@@ -2,7 +2,7 @@ import { logger } from '@/lib/logger';
 
 const queueStatsMock = jest.fn();
 
-jest.mock('@/lib/request-lifecycle', () => ({
+jest.mock('@/lib/request-lifecycle/service', () => ({
   requestService: {
     queueStats: queueStatsMock,
   },

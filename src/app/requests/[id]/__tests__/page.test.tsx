@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import RequestPage from '../page';
 
-jest.mock('@/lib/request-lifecycle', () => ({
+jest.mock('@/lib/request-lifecycle/service', () => ({
   requestService: {
     requestById: jest.fn(),
   },
@@ -18,7 +18,7 @@ jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn(), refresh: jest.fn() }),
 }));
 
-import { requestService } from '@/lib/request-lifecycle';
+import { requestService } from '@/lib/request-lifecycle/service';
 import { isOnJellyfin } from '@/lib/jellyfin';
 import { notFound } from 'next/navigation';
 

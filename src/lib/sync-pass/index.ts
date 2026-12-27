@@ -1,10 +1,8 @@
 import type { logger } from '@/lib/logger';
-import { requestService as lifecycleService } from '@/lib/request-lifecycle';
+import { requestService as lifecycleService } from '@/lib/request-lifecycle/service';
 import type {
   AutoLinkEntry,
-  RequestSyncObservationPort,
-  RequestSyncPort,
-  RequestSyncSuggestionPort,
+  RequestJobSync,
   SuggestionEntry,
   SyncDecision,
 } from '@/lib/request-lifecycle';
@@ -41,7 +39,15 @@ export interface SyncPassReport {
 
 export interface TransmissionSyncDependencies {
   /** Sync-pass job port; defaults to the lifecycle module's singleton. */
-  requestService?: RequestSyncPort;
+  requestService?: Pick<
+    RequestJobSync,
+    | 'downloadingRequestsWithHashes'
+    | 'applySyncDecisions'
+    | 'pendingRequestsForNeedsMatch'
+    | 'recordSuggestionBatch'
+    | 'claimedTorrentHashes'
+    | 'autoLinkBatch'
+  >;
   logger: SyncLogger;
   adapter: TransmissionAdapter;
   catalog?: TransmissionCatalog;
@@ -105,7 +111,7 @@ async function observeLinkedTorrents({
   requestService,
   adapter,
 }: {
-  requestService: RequestSyncObservationPort;
+  requestService: Pick<RequestJobSync, 'downloadingRequestsWithHashes' | 'applySyncDecisions'>;
   adapter: TransmissionAdapter;
 }): Promise<{ downloading: number; fulfilled: number; problems: number; skipped: number }> {
   const downloading = await requestService.downloadingRequestsWithHashes();
@@ -183,7 +189,10 @@ async function computeSuggestions(
     catalog,
     logger,
   }: {
-    requestService: RequestSyncSuggestionPort;
+    requestService: Pick<
+      RequestJobSync,
+      'pendingRequestsForNeedsMatch' | 'recordSuggestionBatch' | 'claimedTorrentHashes' | 'autoLinkBatch'
+    >;
     catalog: TransmissionCatalog;
     logger: Pick<SyncLogger, 'info'>;
   },

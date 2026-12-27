@@ -2,7 +2,8 @@ import RequestList from '@/components/RequestList';
 import { Pagination } from '@/app/components/Pagination';
 import { ShowFulfilledSwitch } from '@/components/ShowFulfilledSwitch';
 import { availabilityFor } from '@/lib/jellyfin';
-import { requestService, type RequestListPort } from '@/lib/request-lifecycle';
+import type { RequestReads } from '@/lib/request-lifecycle';
+import { requestService } from '@/lib/request-lifecycle/service';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +14,7 @@ export default async function RequestsPage(
     searchParams: Promise<{ page?: string; showFulfilled?: string }>;
   },
   /** The list-read port; defaults to the singleton so route wiring is unchanged. */
-  requests: RequestListPort = requestService,
+  requests: Pick<RequestReads, 'listRequests'> = requestService,
 ) {
   const params = await searchParams;
   const page = parseInt(params.page || '1', 10) || 1;

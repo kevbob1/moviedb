@@ -1,9 +1,9 @@
-import { requestService } from '@/lib/request-lifecycle';
+import { requestService } from '@/lib/request-lifecycle/service';
 import { InMemoryTransmissionAdapter } from '@/lib/transmission/adapter';
 import { createTransmissionSync, TransmissionSyncDependencies } from '@/lib/sync-pass';
 
 jest.mock('../../../../drizzle/db', () => ({ db: {} }));
-jest.mock('@/lib/request-lifecycle', () => ({
+jest.mock('@/lib/request-lifecycle/service', () => ({
   requestService: {
     downloadingRequestsWithHashes: jest.fn(),
     applySyncDecisions: jest.fn(),

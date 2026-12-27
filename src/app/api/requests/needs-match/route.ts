@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { requestService, type RequestQueueStatsPort } from '@/lib/request-lifecycle';
+import type { RequestJobSync } from '@/lib/request-lifecycle';
+import { requestService } from '@/lib/request-lifecycle/service';
 import { withLogging } from '@/lib/with-logging';
 import { logger } from '@/lib/logger';
 
@@ -11,7 +12,7 @@ export const dynamic = 'force-dynamic';
  * implements `queueStats` alone.
  */
 export function createNeedsMatchCountHandler(
-  stats: RequestQueueStatsPort = requestService,
+  stats: Pick<RequestJobSync, 'queueStats'> = requestService,
 ) {
   return async function handler() {
     try {

@@ -4,7 +4,7 @@ const activeRequestsForSummaryMock = jest.fn();
 const sendDailySummaryMock = jest.fn();
 const headersMock = jest.fn();
 
-jest.mock('@/lib/request-lifecycle', () => ({
+jest.mock('@/lib/request-lifecycle/service', () => ({
   requestService: {
     activeRequestsForSummary: activeRequestsForSummaryMock,
   },

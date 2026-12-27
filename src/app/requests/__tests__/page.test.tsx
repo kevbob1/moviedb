@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import RequestsPage, { dynamic } from '../page';
 
-jest.mock('@/lib/request-lifecycle', () => ({
+jest.mock('@/lib/request-lifecycle/service', () => ({
   requestService: {
     listRequests: jest.fn(),
   },
@@ -11,7 +11,7 @@ jest.mock('@/lib/jellyfin', () => ({
   availabilityFor: jest.fn(),
 }));
 
-import { requestService } from '@/lib/request-lifecycle';
+import { requestService } from '@/lib/request-lifecycle/service';
 import { availabilityFor } from '@/lib/jellyfin';
 
 beforeEach(() => {

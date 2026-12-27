@@ -1,7 +1,8 @@
 import { isOnJellyfin } from '@/lib/jellyfin';
 import { notFound } from 'next/navigation';
 import RequestDetail from './RequestDetail';
-import { requestService, type RequestDetailPort } from '@/lib/request-lifecycle';
+import type { RequestReads } from '@/lib/request-lifecycle';
+import { requestService } from '@/lib/request-lifecycle/service';
 
 export default async function RequestPage(
   {
@@ -10,7 +11,7 @@ export default async function RequestPage(
     params: Promise<{ id: string }>;
   },
   /** The single-row read port; defaults to the singleton so route wiring is unchanged. */
-  detail: RequestDetailPort = requestService,
+  detail: Pick<RequestReads, 'requestById'> = requestService,
 ) {
   const { id } = await params;
   const requestId = parseInt(id, 10);

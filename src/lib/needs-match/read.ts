@@ -1,6 +1,7 @@
 import { logger } from '@/lib/logger';
 import { latestRun, type JobRun } from '@/lib/jobs';
-import { requestService, type Request, type RequestNeedsMatchPort } from '@/lib/request-lifecycle';
+import { type Request, type RequestJobSync } from '@/lib/request-lifecycle';
+import { requestService } from '@/lib/request-lifecycle/service';
 import { getAll, ping } from '@/lib/transmission';
 import { Torrent } from '@/lib/transmission/adapter';
 
@@ -32,7 +33,10 @@ export interface NeedsMatchReadResult {
 
 export interface NeedsMatchReadDeps {
   /** Read port for the needs-match page; the default deps bind the singleton. */
-  requestService: RequestNeedsMatchPort;
+  requestService: Pick<
+    RequestJobSync,
+    'pendingRequestsForNeedsMatch' | 'downloadingRequestsWithTorrentProblems'
+  >;
   getAll: typeof getAll;
   ping: typeof ping;
   latestSyncRun: () => Promise<JobRun | null>;

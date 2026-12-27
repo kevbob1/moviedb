@@ -1,5 +1,6 @@
 import { availabilityFor, seasonsForMany } from '@/lib/jellyfin';
-import { requestService, type ImportIntakePort } from '@/lib/request-lifecycle';
+import { requestService } from '@/lib/request-lifecycle/service';
+import type { RequestIntake } from '@/lib/request-lifecycle';
 import { CreateRequestInput } from '@/lib/request-lifecycle/presentation';
 import { createTmdbClient, TmdbClient } from '@/lib/tmdb';
 import { SeasonsResult } from '@/lib/jellyfin/catalog';
@@ -35,7 +36,7 @@ export interface ImportFlowDependencies {
   tmdb: TmdbClient;
   jellyfin: JellyfinImportCatalog;
   /** Intake port; defaults to the singleton so production wiring is unchanged. */
-  requestService?: ImportIntakePort;
+  requestService?: RequestIntake;
 }
 
 export function createImportFlow({

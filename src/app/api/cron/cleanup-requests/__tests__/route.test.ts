@@ -3,7 +3,7 @@ import { logger } from '@/lib/logger';
 const retireResolvedMock = jest.fn();
 const headersMock = jest.fn();
 
-jest.mock('@/lib/request-lifecycle', () => ({
+jest.mock('@/lib/request-lifecycle/service', () => ({
   requestService: {
     retireResolved: retireResolvedMock,
   },

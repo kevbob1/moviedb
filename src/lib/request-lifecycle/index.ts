@@ -1,28 +1,15 @@
-import { enqueueInTx } from '@/lib/jobs';
-
-import { createRequestService, RequestService } from './repository';
-
 export { createRequestService } from './repository';
 export type {
   EnqueueJob,
   RequestService,
   RequestServiceDeps,
+  RequestLifecycle,
+  RequestIntake,
   RequestJobSync,
   RequestReads,
   SuggestionEntry,
   SyncDecision,
   AutoLinkEntry,
-  RequestListPort,
-  RequestDetailPort,
-  RequestActionsPort,
-  ImportIntakePort,
-  RequestSummaryPort,
-  RequestCleanupPort,
-  RequestQueueStatsPort,
-  RequestNeedsMatchPort,
-  RequestSyncObservationPort,
-  RequestSyncSuggestionPort,
-  RequestSyncPort,
 } from './repository';
 
 /**
@@ -53,11 +40,3 @@ export type {
   ValidationResult,
 } from './presentation';
 
-/**
- * The jobs module's transaction verb, reached through its barrier. The call is
- * deferred so binding the dependency does not depend on which of the two module
- * bodies finishes evaluating first.
- */
-export const requestService: RequestService = createRequestService({
-  enqueueJob: (tx, type, payload) => enqueueInTx(tx, type, payload),
-});

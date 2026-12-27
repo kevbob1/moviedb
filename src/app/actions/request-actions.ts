@@ -4,7 +4,8 @@ import { defaultImportFlow, ImportResult } from '@/lib/import-flow';
 
 import { revalidatePath } from 'next/cache';
 
-import { requestService, type RequestActionsPort } from '@/lib/request-lifecycle';
+import type { RequestLifecycle } from '@/lib/request-lifecycle';
+import { requestService } from '@/lib/request-lifecycle/service';
 
 /**
  * The action seam is the four named lifecycle verbs and nothing else. A
@@ -12,7 +13,7 @@ import { requestService, type RequestActionsPort } from '@/lib/request-lifecycle
  * once at module scope with the singleton default rather than taken as a
  * per-call argument.
  */
-const requests: RequestActionsPort = requestService;
+const requests: RequestLifecycle = requestService;
 
 export async function requestImport(
   result: ImportResult,

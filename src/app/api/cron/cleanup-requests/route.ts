@@ -1,4 +1,5 @@
-import { requestService, type RequestCleanupPort } from '@/lib/request-lifecycle';
+import type { RequestJobSync } from '@/lib/request-lifecycle';
+import { requestService } from '@/lib/request-lifecycle/service';
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { withLogging } from '@/lib/with-logging';
@@ -15,7 +16,7 @@ const REQUEST_RETENTION_DAYS = parseInt(process.env.REQUEST_RETENTION_DAYS || '5
  * that implements `retireResolved` alone.
  */
 export function createCleanupRequestsHandler(
-  requests: RequestCleanupPort = requestService,
+  requests: Pick<RequestJobSync, 'retireResolved'> = requestService,
 ) {
   return async function handler() {
     const unauthorized = requireCronAuth(await headers());
