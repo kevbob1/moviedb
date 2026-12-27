@@ -4,7 +4,7 @@ import {
   getAllowedTransitions,
   InvalidTransitionError,
   resolveSideEffects,
-} from '../fsm';
+} from '../index';
 
 describe('request-lifecycle/fsm', () => {
   describe('REQUEST_TRANSITIONS', () => {
