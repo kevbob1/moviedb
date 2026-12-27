@@ -40,3 +40,11 @@ export type {
   ValidationResult,
 } from './presentation';
 
+export {
+  REQUEST_TRANSITIONS,
+  canTransition,
+  getAllowedTransitions,
+  InvalidTransitionError,
+  resolveSideEffects,
+} from './fsm';
+
