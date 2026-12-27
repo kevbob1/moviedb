@@ -1,4 +1,4 @@
-import { getTableColumns, SQL } from 'drizzle-orm';
+import { Column, getTableColumns, is, Param, SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
 import type { Db } from '../../drizzle/db';
@@ -250,15 +250,33 @@ function toColumnValues(table: unknown, values: Row, row?: Row): Row {
  * rest, so an unsupported expression fails loudly instead of being ignored.
  */
 function resolveValue(value: unknown, row?: Row): unknown {
-  if (!(value instanceof SQL)) return value;
+  if (!is(value, SQL)) return value;
 
-  const { sql } = dialect.sqlToQuery(value);
-  const increment = /^"(\w+)"\."(\w+)" \+ (\d+)$/.exec(sql);
-  if (increment && row) {
-    const [, , column, amount] = increment;
-    return Number(row[column] ?? 0) + Number(amount);
+  const tokens = expressionTokens(value);
+  const incrementText = tokens[1]?.kind === 'text' ? tokens[1].value : undefined;
+  const amount = tokens.length === 2 && incrementText?.startsWith(' + ')
+    ? parseInteger(incrementText.slice(3))
+    : tokens.length === 3 &&
+        incrementText === ' + ' &&
+        tokens[2].kind === 'param' &&
+        typeof tokens[2].value === 'number'
+      ? tokens[2].value
+      : undefined;
+  if (
+    row &&
+    (tokens.length === 2 || tokens.length === 3) &&
+    tokens[0].kind === 'column' &&
+    amount !== undefined
+  ) {
+    return Number(row[tokens[0].value.name] ?? 0) + amount;
   }
-  throw new Error(`fake-drizzle: unsupported SQL value: ${sql}`);
+  throw new Error('fake-drizzle: unsupported SQL value expression');
+}
+
+function parseInteger(text: string): number | undefined {
+  if (text.length === 0 || [...text].some((char) => char < '0' || char > '9')) return undefined;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : undefined;
 }
 
 function projectRow(row: Row, projection?: Row, table?: unknown): Row {
@@ -313,121 +331,174 @@ function compare(left: unknown, right: unknown): number {
   return textA < textB ? -1 : 1;
 }
 
-function stripOuterParens(text: string): string {
-  let current = text.trim();
-  while (current.startsWith('(') && current.endsWith(')')) {
+type ExpressionToken =
+  | { kind: 'column'; value: Column }
+  | { kind: 'param'; value: unknown }
+  | { kind: 'text'; value: string };
+
+/**
+ * Drizzle expressions expose their typed chunks. Retain the chunks' string
+ * operators, but never render SQL or parse dialect output to evaluate them.
+ */
+function expressionTokens(value: SQL): ExpressionToken[] {
+  const tokens: ExpressionToken[] = [];
+  const append = (chunk: unknown): void => {
+    if (is(chunk, SQL)) {
+      for (const nested of chunk.queryChunks) append(nested);
+    } else if (is(chunk, Column)) {
+      tokens.push({ kind: 'column', value: chunk });
+    } else if (is(chunk, Param)) {
+      tokens.push({ kind: 'param', value: chunk.value });
+    } else if (Array.isArray(chunk)) {
+      tokens.push({ kind: 'text', value: '(' });
+      chunk.forEach((item, index) => {
+        if (index > 0) tokens.push({ kind: 'text', value: ', ' });
+        append(item);
+      });
+      tokens.push({ kind: 'text', value: ')' });
+    } else if (
+      typeof chunk === 'object' &&
+      chunk !== null &&
+      'value' in chunk &&
+      Array.isArray(chunk.value) &&
+      chunk.value.every((part) => typeof part === 'string')
+    ) {
+      for (const part of chunk.value) {
+        if (part !== '') tokens.push({ kind: 'text', value: part });
+      }
+    } else {
+      throw new Error('fake-drizzle: unsupported Drizzle expression chunk');
+    }
+  };
+
+  for (const chunk of value.queryChunks) append(chunk);
+  return tokens;
+}
+
+function isText(token: ExpressionToken | undefined, text: string): boolean {
+  return token?.kind === 'text' && token.value === text;
+}
+
+function unwrapGroups(tokens: ExpressionToken[]): ExpressionToken[] {
+  let result = tokens;
+  while (isText(result[0], '(') && isText(result[result.length - 1], ')')) {
     let depth = 0;
     let closesAtEnd = false;
-    for (let index = 0; index < current.length; index++) {
-      if (current[index] === '(') depth++;
-      if (current[index] === ')') depth--;
+    for (let index = 0; index < result.length; index++) {
+      const token = result[index];
+      if (token.kind !== 'text') continue;
+      if (token.value === '(') depth++;
+      if (token.value === ')') depth--;
       if (depth === 0) {
-        closesAtEnd = index === current.length - 1;
+        closesAtEnd = index === result.length - 1;
         break;
       }
     }
     if (!closesAtEnd) break;
-    current = current.slice(1, -1).trim();
+    result = result.slice(1, -1);
   }
-  return current;
+  return result;
 }
 
-/** Split on a boolean operator that appears outside any parentheses. */
-function splitTopLevel(text: string, separator: string): string[] {
-  const parts: string[] = [];
+function splitBoolean(
+  tokens: ExpressionToken[],
+  operator: ' and ' | ' or ',
+): ExpressionToken[][] {
+  const parts: ExpressionToken[][] = [];
   let depth = 0;
   let start = 0;
-
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index];
-    if (char === '(') depth++;
-    if (char === ')') depth--;
-    if (depth !== 0) continue;
-    if (text.startsWith(separator, index)) {
-      parts.push(text.slice(start, index));
-      index += separator.length - 1;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token.kind !== 'text') continue;
+    if (token.value === '(') depth++;
+    if (token.value === ')') depth--;
+    if (depth === 0 && token.value === operator) {
+      parts.push(tokens.slice(start, index));
       start = index + 1;
     }
   }
-
-  parts.push(text.slice(start));
+  parts.push(tokens.slice(start));
   return parts;
 }
 
-const COLUMN_TERM = /^"(\w+)"\."(\w+)"\s+(.+)$/;
-
-function evaluateTerm(term: string, params: unknown[], row: Row): boolean {
-  const parsed = COLUMN_TERM.exec(term);
-  if (!parsed) {
-    throw new Error(`fake-drizzle: unsupported predicate: ${term}`);
+function evaluateTerm(tokens: ExpressionToken[], row: Row): boolean {
+  if (tokens.length === 1 && isText(tokens[0], 'false')) return false;
+  if (tokens.length < 2 || tokens[0].kind !== 'column') {
+    const shape = tokens.map((token) => (token.kind === 'text' ? token.value : token.kind)).join('');
+    throw new Error(`fake-drizzle: unsupported predicate expression: ${shape}`);
   }
 
-  const [, , column, rest] = parsed;
+  const column = tokens[0].value.name;
   const value = row[column] ?? null;
+  const operator = tokens[1];
+  if (operator.kind !== 'text') {
+    throw new Error('fake-drizzle: unsupported predicate operator');
+  }
 
-  if (rest === 'is null') return value === null;
-  if (rest === 'is not null') return value !== null;
+  if (operator.value === ' is null' && tokens.length === 2) return value === null;
+  if (operator.value === ' is not null' && tokens.length === 2) return value !== null;
 
-  const parameterAt = (index: number): unknown => params[index - 1];
-
-  const single = /^(=|<|>|<=|>=|<>)\s+\$(\d+)$/.exec(rest);
-  if (single) {
-    const [, operator, index] = single;
-    const other = parameterAt(Number(index));
-    switch (operator) {
-      case '=':
-        return value !== null && compare(value, other) === 0;
-      case '<>':
-        return value !== null && compare(value, other) !== 0;
-      case '<':
-        return value !== null && compare(value, other) < 0;
-      case '>':
-        return value !== null && compare(value, other) > 0;
-      case '<=':
-        return value !== null && compare(value, other) <= 0;
-      case '>=':
-        return value !== null && compare(value, other) >= 0;
+  if (operator.value === ' in ') {
+    const list = tokens.slice(2);
+    if (!isText(list[0], '(') || !isText(list[list.length - 1], ')')) {
+      throw new Error('fake-drizzle: unsupported inArray expression');
     }
+    const items = list.slice(1, -1);
+    if (items.length === 0) return false;
+    if (items.some((item) => item.kind !== 'param' && !isText(item, ', '))) {
+      throw new Error('fake-drizzle: unsupported inArray value');
+    }
+    return items.some(
+      (item) => item.kind === 'param' && value !== null && compare(value, item.value) === 0,
+    );
   }
 
-  const inList = /^in \(([^)]*)\)$/.exec(rest);
-  if (inList) {
-    const indexes = inList[1].split(',').map((part) => Number(part.trim().replace('$', '')));
-    return indexes.some((index) => value !== null && compare(value, parameterAt(index)) === 0);
+  if (tokens.length !== 3 || tokens[2].kind !== 'param') {
+    throw new Error('fake-drizzle: unsupported predicate operands');
   }
-
-  throw new Error(`fake-drizzle: unsupported predicate term: ${term}`);
+  const other = tokens[2].value;
+  if (operator.value === ' = ') return value !== null && compare(value, other) === 0;
+  if (operator.value === ' <> ') return value !== null && compare(value, other) !== 0;
+  if (operator.value === ' < ') return value !== null && compare(value, other) < 0;
+  if (operator.value === ' > ') return value !== null && compare(value, other) > 0;
+  if (operator.value === ' <= ') return value !== null && compare(value, other) <= 0;
+  if (operator.value === ' >= ') return value !== null && compare(value, other) >= 0;
+  throw new Error(`fake-drizzle: unsupported predicate operator: ${operator.value.trim()}`);
 }
 
-function evaluate(expression: string, params: unknown[], row: Row): boolean {
-  const text = stripOuterParens(expression);
+function evaluate(tokens: ExpressionToken[], row: Row): boolean {
+  const expression = unwrapGroups(tokens);
+  const orParts = splitBoolean(expression, ' or ');
+  if (orParts.length > 1) return orParts.some((part) => evaluate(part, row));
 
-  const orParts = splitTopLevel(text, ' or ');
-  if (orParts.length > 1) return orParts.some((part) => evaluate(part, params, row));
+  const andParts = splitBoolean(expression, ' and ');
+  if (andParts.length > 1) return andParts.every((part) => evaluate(part, row));
 
-  const andParts = splitTopLevel(text, ' and ');
-  if (andParts.length > 1) return andParts.every((part) => evaluate(part, params, row));
-
-  return evaluateTerm(text, params, row);
+  return evaluateTerm(expression, row);
 }
 
-/** Whether `row` satisfies a drizzle predicate, rendered by drizzle's dialect. */
+/** Whether `row` satisfies a Drizzle predicate by interpreting its chunks. */
 export function matchesWhere(where: SQL | undefined, row: Row): boolean {
   if (!where) return true;
-  const { sql, params } = dialect.sqlToQuery(where);
-  return evaluate(sql, params, row);
+  return evaluate(expressionTokens(where), row);
 }
 
 function applyOrderBy(rows: Row[], orderBy: SQL | undefined): Row[] {
   if (!orderBy) return rows;
 
-  const { sql } = dialect.sqlToQuery(orderBy);
-  const parsed = /^"(\w+)"\."(\w+)" (asc|desc)$/.exec(sql);
-  if (!parsed) throw new Error(`fake-drizzle: unsupported ordering: ${sql}`);
-
-  const [, , column, direction] = parsed;
-  const sign = direction === 'desc' ? -1 : 1;
-  return [...rows].sort((left, right) => sign * compare(left[column], right[column]));
+  const tokens = expressionTokens(orderBy);
+  const [column, direction] = tokens;
+  if (
+    tokens.length !== 2 ||
+    column.kind !== 'column' ||
+    direction.kind !== 'text' ||
+    (direction.value !== ' asc' && direction.value !== ' desc')
+  ) {
+    throw new Error('fake-drizzle: unsupported ordering expression');
+  }
+  const name = column.value.name;
+  const sign = direction.value === ' desc' ? -1 : 1;
+  return [...rows].sort((left, right) => sign * compare(left[name], right[name]));
 }
 
 // ---------------------------------------------------------------------------
